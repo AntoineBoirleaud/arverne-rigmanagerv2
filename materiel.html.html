@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Matériel — Drilling Manager</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: #060D1A; color: #E8EFF8; font-size: 13px; overflow-x: hidden; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #060D1A; }
+    ::-webkit-scrollbar-thumb { background: #1B3B6F; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #2B5BA8; }
+    input, select, textarea, button { font-family: inherit; font-size: 13px; }
+    button { cursor: pointer; }
+    a { color: inherit; text-decoration: none; }
+    input::placeholder, textarea::placeholder { color: #7B9EC8; opacity: 0.7; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+'use strict';
+let SB;
+try {
+  SB = supabase.createClient('https://jnlpefbnvzikhzarcpfl.supabase.co','VOTRE_CLE_ANON');
+} catch(e) {
+  const mc=()=>{const c={select:()=>c,eq:()=>c,neq:()=>c,in:()=>c,is:()=>c,order:()=>c,limit:()=>c,upsert:()=>c,delete:()=>c,insert:()=>c,update:()=>c,then:(fn)=>Promise.resolve(fn({data:[],error:null}))};return c;};
+  SB={auth:{getSession:async()=>({data:{session:null},error:null}),signOut:async()=>({})},from:()=>mc()};
+}
+</script>
+
+<script src="shared.js"></script>
+
+<script>
+'use strict';
+
+const MODULE_TITLE = 'Matériel';
+const MODULE_FILE  = 'materiel.html';
+
+const STATUTS_EQ = [
+  { value: 'operationnel', label: 'Opérationnel', color: C.green  },
+  { value: 'maintenance',  label: 'Maintenance',  color: C.orange },
+  { value: 'hors_service', label: 'Hors service', color: C.red    },
+  { value: 'stocke',       label: 'Stocké',       color: C.mut    },
+];
+const STATUTS_PL = [
+  { value: 'en_cours',  label: 'En cours',  color: C.orange },
+  { value: 'prete',     label: 'Prête',     color: C.light  },
+  { value: 'expediee',  label: 'Expédiée',  color: C.acc    },
+  { value: 'livree',    label: 'Livrée',    color: C.green  },
+];
+const TABS = [
+  { id: 'dashboard',   label: 'Tableau de bord' },
+  { id: 'equipements', label: 'Equipment List'   },
+  { id: 'flotte',      label: 'Flotte'           },
+  { id: 'packing',     label: 'Packing List DTM' },
+];
+
+function getEqStatutStyle(v){const s=STATUTS_EQ.find(x=>x.value===v);if(!s)return{label:v||'—',color:C.mut,bg:C.dim};return{label:s.label,color:s.color,bg:s.color+'28'};}
+function getPlStatutStyle(v){const s=STATUTS_PL.find(x=>x.value===v);if(!s)return{label:v||'—',color:C.mut,bg:C.dim};return{label:s.label,color:s.color,bg:s.color+'28'};}
+
+const EQ_COLS = [
+  { key:'name', label:'Équipement', width:200,
+    render:function(v,row){const i=(row.level-1)*16,p=row.level===1?'▸ ':row.level===3?'└ ':'  ';return h('span',{style:{paddingLeft:i+'px',color:row.level===1?C.light:row.level===3?C.mut:C.txt,fontWeight:row.level===1?700:400,fontSize:12}},p+(v||'—'));}
+  },
+  { key:'level', label:'Niv.', width:60,
+    render:function(v){const l=v===1?'Syst.':v===2?'Équip.':'S/Comp.',c=v===1?C.light:v===2?C.txt:C.mut;return h('span',{style:{color:c,fontWeight:v===1?700:400,fontSize:11}},l);}
+  },
+  { key:'reference_fabricant', label:'Référence', width:130 },
+  { key:'numero_serie', label:'N° Série', width:120 },
+  { key:'fabricant', label:'Fabricant', width:110 },
+  { key:'localisation_rig', label:'Zone', width:100 },
+  { key:'statut', label:'Statut', width:120, render:function(v){return h(Badge,getEqStatutStyle(v));} },
+  { key:'certif_expiry', label:'Expir. certif.', width:120,
+    render:function(v){if(!v)return h('span',{style:{color:C.mut}},'—');const today=new Date();today.setHours(0,0,0,0);const d=Math.ceil((new Date(v)-today)/86400000),c=d<0?C.red:d<30?C.orange:C.green;return h('span',{style:{color:c,fontWeight:d<30?600:400,fontSize:11}},(d<0?'⚠ ':d<30?'⏳ ':'')+v);}
+  },
+  { key:'date_prochaine_inspection', label:'Proch. inspection', width:130,
+    render:function(v){if(!v)return h('span',{style:{color:C.mut}},'—');const today=new Date();today.setHours(0,0,0,0);const d=Math.ceil((new Date(v)-today)/86400000);return h('span',{style:{color:d<0?C.red:d<30?C.orange:C.txt,fontSize:11}},v);}
+  },
+  { key:'notes', label:'Notes', width:160,
+    render:function(v){if(!v)return h('span',{style:{color:C.mut}},'—');const s=String(v);return h('span',{title:s,style:{color:C.mut,fontSize:11}},s.length>35?s.slice(0,35)+'…':s);}
+  },
+];
+
+const EQ_XLS_COLS=[
+  {key:'name',label:'Équipement',width:30},{key:'level',label:'Niveau',width:10},
+  {key:'reference_fabricant',label:'Référence',width:22},{key:'numero_serie',label:'N° Série',width:22},
+  {key:'fabricant',label:'Fabricant',width:20},{key:'modele',label:'Modèle',width:20},
+  {key:'localisation_rig',label:'Zone',width:20},{key:'statut',label:'Statut',width:18},
+  {key:'certif_type',label:'Type certif.',width:20},{key:'certif_reference',label:'Réf. certif.',width:20},
+  {key:'certif_expiry',label:'Expiration certif.',width:18},{key:'date_derniere_inspection',label:'Dern. inspection',width:18},
+  {key:'date_prochaine_inspection',label:'Proch. inspection',width:18},{key:'date_mise_en_service',label:'Mise en service',width:18},
+  {key:'notes',label:'Notes',width:35},
+];
+
+const PL_COLS=[
+  {key:'titre',label:'Titre',width:200},
+  {key:'statut',label:'Statut',width:120,render:function(v){return h(Badge,getPlStatutStyle(v));}},
+  {key:'date_envoi_prevue',label:'Envoi prévu',width:120},
+  {key:'date_envoi_reelle',label:'Envoi réel',width:120},
+  {key:'nb_colis',label:'Nb items',width:80},
+  {key:'notes',label:'Notes',width:200,render:function(v){if(!v)return h('span',{style:{color:C.mut}},'—');const s=String(v);return h('span',{title:s,style:{fontSize:11}},s.length>40?s.slice(0,40)+'…':s);}},
+];
+
+const ITEM_COLS=[
+  {key:'equipment_name',label:'Équipement lié',width:200,render:function(v){return h('span',{style:{color:v?C.txt:C.mut}},v||'— Saisie libre');}},
+  {key:'notes',label:'Observations',width:300,wrap:true},
+  {key:'created_at',label:'Ajouté le',width:130,render:function(v){if(!v)return h('span',{style:{color:C.mut}},'—');return h('span',null,new Date(v).toLocaleDateString('fr-FR'));}},
+];
+
+const FLOTTE_COLS=[{key:'rig_name',label:'Rig',width:90,render:function(v){return h('span',{style:{color:C.light,fontWeight:600,fontSize:11}},v||'—');}}].concat(EQ_COLS);
+
+async function loadEquipements(rigId){if(!rigId)return[];const{data,error}=await db.list('materiel_equipements',{rig_id:rigId,active:true},'level');if(error){console.error('[loadEquipements]',error);return[];}return data||[];}
+async function saveEquipement(record,fn){const{data,error}=await db.upsert('materiel_equipements',record);if(error){sendAlert("Erreur d'enregistrement",'err',fn);return null;}sendAlert(record.id?'Mis à jour':'Créé avec succès','ok',fn);return(data&&data[0])||null;}
+async function deleteEquipement(id,fn){const{error}=await db.remove('materiel_equipements',id);if(error){sendAlert('Erreur de suppression','err',fn);return false;}sendAlert('Équipement supprimé','ok',fn);return true;}
+async function loadPackingLists(rigId){if(!rigId)return[];const{data,error}=await db.list('materiel_packing_lists',{rig_id:rigId});if(error){console.error('[loadPackingLists]',error);return[];}return data||[];}
+async function loadPackingListsWithCounts(rigId){if(!rigId)return[];const lists=await loadPackingLists(rigId);if(!lists||lists.length===0)return[];const ids=lists.map(l=>l.id);const{data:items}=await SB.from('materiel_packing_items').select('id, packing_list_id').in('packing_list_id',ids);const counts={};(items||[]).forEach(function(item){counts[item.packing_list_id]=(counts[item.packing_list_id]||0)+1;});return lists.map(l=>Object.assign({},l,{nb_colis:counts[l.id]||0}));}
+async function savePackingList(record,fn){const{data,error}=await db.upsert('materiel_packing_lists',record);if(error){sendAlert("Erreur d'enregistrement",'err',fn);return null;}sendAlert(record.id?'Mis à jour':'Créé avec succès','ok',fn);return(data&&data[0])||null;}
+async function deletePackingList(id,fn){await SB.from('materiel_packing_items').delete().eq('packing_list_id',id);const{error}=await db.remove('materiel_packing_lists',id);if(error){sendAlert('Erreur de suppression','err',fn);return false;}sendAlert('Packing list supprimée','ok',fn);return true;}
+async function loadPackingItems(plId){if(!plId)return[];const{data,error}=await db.list('materiel_packing_items',{packing_list_id:plId},'created_at');if(error){console.error('[loadPackingItems]',error);return[];}return data||[];}
+async function savePackingItem(record,fn){const{data,error}=await db.upsert('materiel_packing_items',record);if(error){sendAlert("Erreur d'enregistrement",'err',fn);return null;}sendAlert('Colis enregistré','ok',fn);return(data&&data[0])||null;}
+async function deletePackingItem(id,fn){const{error}=await db.remove('materiel_packing_items',id);if(error){sendAlert('Erreur suppression','err',fn);return false;}sendAlert('Supprimé','ok',fn);return true;}
+async function loadCompanies(){const{data}=await SB.from('core_companies').select('id, name').eq('active',true).order('name');return data||[];}
+async function loadFlotte(rigIds){if(!rigIds||rigIds.length===0)return[];const{data,error}=await SB.from('materiel_equipements').select('*').in('rig_id',rigIds).eq('active',true).order('level',{ascending:true});if(error){console.error('[loadFlotte]',error);return[];}return data||[];}
+
+function ModalEquipement(props){
+  const{item,rigId,companies,equipements,onSave,onClose,showToastFn}=props;
+  const isEdit=!!(item&&item.id);
+  const[form,setForm]=useState(function(){return Object.assign({level:2,name:'',company_id:'',parent_id:null,niveau1_id:null,reference_fabricant:'',numero_serie:'',fabricant:'',modele:'',date_mise_en_service:'',localisation_rig:'',statut:'operationnel',certif_type:'',certif_reference:'',certif_expiry:'',date_derniere_inspection:'',date_prochaine_inspection:'',notes:'',active:true},item||{});});
+  const[saving,setSaving]=useState(false);
+  function set(k,v){setForm(p=>Object.assign({},p,{[k]:v}));}
+  const parentOptions=useMemo(function(){if(form.level===2)return equipements.filter(e=>e.level===1);if(form.level===3)return equipements.filter(e=>e.level===2);return[];},[form.level,equipements]);
+  async function handleSave(){
+    if(!form.name||!form.name.trim()){sendAlert('Le nom est obligatoire','warn',showToastFn);return;}
+    if(form.level===1&&!form.company_id){sendAlert('La société est obligatoire','warn',showToastFn);return;}
+    setSaving(true);
+    const record=Object.assign({},form);
+    if(record.level===1){record.rig_id=null;record.parent_id=null;record.niveau1_id=null;}
+    else if(record.level===2){record.rig_id=rigId;record.niveau1_id=record.parent_id||null;}
+    else{record.rig_id=rigId;const par=equipements.find(e=>e.id===record.parent_id);record.niveau1_id=par?(par.niveau1_id||par.id):null;}
+    ['reference_fabricant','numero_serie','fabricant','modele','date_mise_en_service','localisation_rig','certif_type','certif_reference','certif_expiry','date_derniere_inspection','date_prochaine_inspection','notes'].forEach(k=>{if(record[k]==='')record[k]=null;});
+    if(!isEdit)delete record.id;
+    const saved=await saveEquipement(record,showToastFn);
+    setSaving(false);
+    if(saved){onSave(saved);onClose();}
+  }
+  const det=form.level!==1;
+  return h(Modal,{title:isEdit?'Modifier équipement':'Ajouter équipement',onClose,width:700},
+    h('div',{style:{display:'grid',gridTemplateColumns:'1fr 2fr',gap:12}},
+      frow('Niveau *',false,h('select',{value:form.level,onChange:e=>{set('level',Number(e.target.value));set('parent_id',null);},style:IS},h('option',{value:1},'1 — Système'),h('option',{value:2},'2 — Équipement'),h('option',{value:3},'3 — Sous-composant'))),
+      frow('Nom *',false,h('input',{value:form.name,onChange:e=>set('name',e.target.value),placeholder:form.level===1?'ex: Forage, Circulation…':"Nom de l'équipement",style:IS}))
+    ),
+    h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}},
+      frow('Société *',false,h('select',{value:form.company_id||'',onChange:e=>set('company_id',e.target.value),style:IS},h('option',{value:''},'— Sélectionner —'),companies.map(c=>h('option',{key:c.id,value:c.id},c.name)))),
+      det&&parentOptions.length>0?frow(form.level===2?'Système parent':'Équipement parent',false,h('select',{value:form.parent_id||'',onChange:e=>set('parent_id',e.target.value||null),style:IS},h('option',{value:''},'— Aucun —'),parentOptions.map(p=>h('option',{key:p.id,value:p.id},p.name)))):h('div',null)
+    ),
+    det&&h('div',{style:{marginBottom:14}},h('label',{style:{display:'block',fontSize:11,color:C.mut,marginBottom:4}},"Rig d'affectation"),h('div',{style:Object.assign({},IS,{color:C.mut,cursor:'not-allowed',background:C.dim})},rigId||'—')),
+    det&&h('div',null,
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}},frow('Référence fabricant',false,h('input',{value:form.reference_fabricant||'',onChange:e=>set('reference_fabricant',e.target.value),style:IS})),frow('N° Série',false,h('input',{value:form.numero_serie||'',onChange:e=>set('numero_serie',e.target.value),style:IS}))),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}},frow('Fabricant',false,h('input',{value:form.fabricant||'',onChange:e=>set('fabricant',e.target.value),style:IS})),frow('Modèle',false,h('input',{value:form.modele||'',onChange:e=>set('modele',e.target.value),style:IS}))),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}},frow('Date mise en service',false,h('input',{type:'date',value:form.date_mise_en_service||'',onChange:e=>set('date_mise_en_service',e.target.value),style:IS})),frow('Zone / Localisation',false,h('input',{value:form.localisation_rig||'',onChange:e=>set('localisation_rig',e.target.value),style:IS,placeholder:'ex: Plancher sonde…'}))),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}},frow('Statut *',false,h('select',{value:form.statut||'operationnel',onChange:e=>set('statut',e.target.value),style:IS},STATUTS_EQ.map(s=>h('option',{key:s.value,value:s.value},s.label)))),frow('Type certification',false,h('input',{value:form.certif_type||'',onChange:e=>set('certif_type',e.target.value),style:IS,placeholder:'ex: ATEX, levage…'}))),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}},frow('Référence certificat',false,h('input',{value:form.certif_reference||'',onChange:e=>set('certif_reference',e.target.value),style:IS})),frow('Date expiration certif.',false,h('input',{type:'date',value:form.certif_expiry||'',onChange:e=>set('certif_expiry',e.target.value),style:IS}))),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}},frow('Dernière inspection',false,h('input',{type:'date',value:form.date_derniere_inspection||'',onChange:e=>set('date_derniere_inspection',e.target.value),style:IS})),frow('Prochaine inspection',false,h('input',{type:'date',value:form.date_prochaine_inspection||'',onChange:e=>set('date_prochaine_inspection',e.target.value),style:IS})))
+    ),
+    frow('Notes',false,h('textarea',{value:form.notes||'',onChange:e=>set('notes',e.target.value),rows:3,style:Object.assign({},IS,{resize:'vertical'}),placeholder:'Observations libres…'})),
+    h('div',{style:{display:'flex',gap:8,justifyContent:'flex-end',marginTop:8}},h(Btn,{v:'sec',onClick:onClose},'Annuler'),h(Btn,{v:'pri',onClick:handleSave,disabled:saving},saving?'⏳ Enregistrement…':'Enregistrer'))
+  );
+}
+
+function TabEquipements(props){
+  const{rigId,equipements,onRefreshEq,companies,showToastFn}=props;
+  const[modal,setModal]=useState(null);const[confirm,setConfirm]=useState(null);
+  const[filterLvl,setFilterLvl]=useState('');const[filterStat,setFilterStat]=useState('');const[filterCert,setFilterCert]=useState('');
+  const today=useMemo(()=>{const d=new Date();d.setHours(0,0,0,0);return d;},[]);
+  const certExpired=useMemo(()=>equipements.filter(e=>e.certif_expiry&&new Date(e.certif_expiry)<today).length,[equipements,today]);
+  const certSoon=useMemo(()=>equipements.filter(e=>{if(!e.certif_expiry)return false;const d=Math.ceil((new Date(e.certif_expiry)-today)/86400000);return d>=0&&d<30;}).length,[equipements,today]);
+  const displayed=useMemo(()=>{let rows=equipements;if(filterLvl)rows=rows.filter(e=>e.level===Number(filterLvl));if(filterStat)rows=rows.filter(e=>e.statut===filterStat);if(filterCert==='expirée')rows=rows.filter(e=>e.certif_expiry&&new Date(e.certif_expiry)<today);else if(filterCert==='bientot')rows=rows.filter(e=>{if(!e.certif_expiry)return false;const d=Math.ceil((new Date(e.certif_expiry)-today)/86400000);return d>=0&&d<30;});return rows;},[equipements,filterLvl,filterStat,filterCert,today]);
+  async function handleDelete(id){const ok=await deleteEquipement(id,showToastFn);if(ok)onRefreshEq();setConfirm(null);}
+  const SS=Object.assign({},IS,{width:'auto',minWidth:130,padding:'5px 8px'});
+  const COLS=EQ_COLS.concat([{key:'_actions',label:'',width:50,sortable:false,render:function(_,row){return h('button',{onClick:e=>{e.stopPropagation();setConfirm(row.id);},title:'Supprimer',style:{background:'none',border:'none',color:C.red,cursor:'pointer',padding:'2px 6px',fontSize:14}},'🗑');}}]);
+  return h('div',{style:{padding:20}},
+    certExpired>0&&h('div',{style:{background:C.red+'22',border:'1px solid '+C.red+'66',borderRadius:6,padding:'10px 14px',marginBottom:12,color:C.red,fontSize:12,fontWeight:600}},'⚠ '+certExpired+' certification'+(certExpired>1?'s expirées':' expirée')),
+    certSoon>0&&h('div',{style:{background:C.orange+'22',border:'1px solid '+C.orange+'66',borderRadius:6,padding:'10px 14px',marginBottom:12,color:C.orange,fontSize:12,fontWeight:600}},'⏳ '+certSoon+' certification'+(certSoon>1?'s expirent':' expire')+' dans moins de 30 jours'),
+    h('div',{style:{display:'flex',gap:8,marginBottom:16,flexWrap:'wrap',alignItems:'center'}},
+      h(Btn,{v:'pri',onClick:()=>setModal('create')},'+ Ajouter équipement'),
+      h(BtnXLS,{data:displayed,columns:EQ_XLS_COLS,filename:'equipements',showToastFn}),
+      h('div',{style:{marginLeft:'auto',display:'flex',gap:8,flexWrap:'wrap'}},
+        h('select',{value:filterLvl,onChange:e=>setFilterLvl(e.target.value),style:SS},h('option',{value:''},'Tous niveaux'),h('option',{value:'1'},'Niveau 1 — Systèmes'),h('option',{value:'2'},'Niveau 2 — Équipements'),h('option',{value:'3'},'Niveau 3 — Sous-composants')),
+        h('select',{value:filterStat,onChange:e=>setFilterStat(e.target.value),style:SS},h('option',{value:''},'Tous statuts'),STATUTS_EQ.map(s=>h('option',{key:s.value,value:s.value},s.label))),
+        h('select',{value:filterCert,onChange:e=>setFilterCert(e.target.value),style:SS},h('option',{value:''},'Toutes certif.'),h('option',{value:'expirée'},'⚠ Expirées'),h('option',{value:'bientot'},'⏳ < 30 jours'))
+      )
+    ),
+    h(DataTable,{columns:COLS,data:displayed,onRowClick:row=>setModal(row),emptyMessage:'Aucun équipement — cliquez sur Ajouter pour commencer'}),
+    modal&&h(ModalEquipement,{item:modal==='create'?null:modal,rigId,companies,equipements,showToastFn,onClose:()=>setModal(null),onSave:()=>{onRefreshEq();setModal(null);}}),
+    confirm&&h(ConfirmModal,{message:'Supprimer cet équipement définitivement ?',onConfirm:()=>handleDelete(confirm),onCancel:()=>setConfirm(null)})
+  );
+}
+
+function TabFlotte(props){
+  const{rigs,showToastFn}=props;
+  const[flotte,setFlotte]=useState([]);const[loading,setLoading]=useState(false);
+  const[filterRig,setFilterRig]=useState('');const[filterStat,setFilterStat]=useState('');
+  useEffect(function(){if(!rigs||rigs.length===0)return;setLoading(true);loadFlotte(rigs.map(r=>r.id)).then(function(data){const m={};rigs.forEach(r=>{m[r.id]=r.name;});setFlotte(data.map(e=>Object.assign({},e,{rig_name:m[e.rig_id]||'—'})));setLoading(false);});},[rigs]);
+  const displayed=useMemo(()=>{let rows=flotte;if(filterRig)rows=rows.filter(e=>e.rig_id===filterRig);if(filterStat)rows=rows.filter(e=>e.statut===filterStat);return rows;},[flotte,filterRig,filterStat]);
+  const SS=Object.assign({},IS,{width:'auto',minWidth:130,padding:'5px 8px'});
+  return h('div',{style:{padding:20}},
+    h('div',{style:{display:'flex',gap:8,marginBottom:16,flexWrap:'wrap',alignItems:'center'}},
+      h('span',{style:{color:C.mut,fontSize:12}},'Vue lecture seule — tous rigs de la société'),
+      h('div',{style:{marginLeft:'auto',display:'flex',gap:8}},
+        h('select',{value:filterRig,onChange:e=>setFilterRig(e.target.value),style:SS},h('option',{value:''},'Tous les rigs'),rigs.map(r=>h('option',{key:r.id,value:r.id},r.name))),
+        h('select',{value:filterStat,onChange:e=>setFilterStat(e.target.value),style:SS},h('option',{value:''},'Tous statuts'),STATUTS_EQ.map(s=>h('option',{key:s.value,value:s.value},s.label))),
+        h(BtnXLS,{data:displayed,columns:EQ_XLS_COLS,filename:'flotte',showToastFn})
+      )
+    ),
+    loading?h(Loader,{message:'Chargement de la flotte…'}):h(DataTable,{columns:FLOTTE_COLS,data:displayed,emptyMessage:'Aucun équipement dans la flotte'})
+  );
+}
+
+function ModalPackingList(props){
+  const{item,rigId,companyId,onSave,onClose,showToastFn}=props;const isEdit=!!(item&&item.id);
+  const[form,setForm]=useState(()=>Object.assign({titre:'',statut:'en_cours',date_envoi_prevue:'',date_envoi_reelle:'',notes:''},item||{}));
+  const[saving,setSaving]=useState(false);
+  function set(k,v){setForm(p=>Object.assign({},p,{[k]:v}));}
+  async function handleSave(){if(!form.titre||!form.titre.trim()){sendAlert('Le titre est obligatoire','warn',showToastFn);return;}setSaving(true);const record=Object.assign({},form,{rig_id:rigId,company_id:companyId});['date_envoi_prevue','date_envoi_reelle','notes'].forEach(k=>{if(record[k]==='')record[k]=null;});if(!isEdit)delete record.id;const saved=await savePackingList(record,showToastFn);setSaving(false);if(saved){onSave(saved);onClose();}}
+  return h(Modal,{title:isEdit?'Modifier packing list':'Nouvelle packing list',onClose,width:500},
+    frow('Titre *',false,h('input',{value:form.titre,onChange:e=>set('titre',e.target.value),style:IS,placeholder:'ex: DTM Rig B18 — Janvier 2026'})),
+    frow('Statut',false,h('select',{value:form.statut,onChange:e=>set('statut',e.target.value),style:IS},STATUTS_PL.map(s=>h('option',{key:s.value,value:s.value},s.label)))),
+    h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}},frow('Date envoi prévue',false,h('input',{type:'date',value:form.date_envoi_prevue||'',onChange:e=>set('date_envoi_prevue',e.target.value),style:IS})),frow('Date envoi réelle',false,h('input',{type:'date',value:form.date_envoi_reelle||'',onChange:e=>set('date_envoi_reelle',e.target.value),style:IS}))),
+    frow('Notes',false,h('textarea',{value:form.notes||'',rows:3,onChange:e=>set('notes',e.target.value),style:Object.assign({},IS,{resize:'vertical'})})),
+    h('div',{style:{display:'flex',gap:8,justifyContent:'flex-end',marginTop:8}},h(Btn,{v:'sec',onClick:onClose},'Annuler'),h(Btn,{v:'pri',onClick:handleSave,disabled:saving},saving?'⏳ Enregistrement…':'Enregistrer'))
+  );
+}
+
+function ModalPackingItem(props){
+  const{packingListId,equipements,onSave,onClose,showToastFn}=props;
+  const eqOptions=useMemo(()=>equipements.filter(e=>e.level===2||e.level===3),[equipements]);
+  const[form,setForm]=useState({equipment_id:'',notes:''});const[saving,setSaving]=useState(false);
+  function set(k,v){setForm(p=>Object.assign({},p,{[k]:v}));}
+  async function handleSave(){setSaving(true);const saved=await savePackingItem({packing_list_id:packingListId,equipment_id:form.equipment_id||null,notes:form.notes||null},showToastFn);setSaving(false);if(saved){onSave(saved);onClose();}}
+  return h(Modal,{title:'Ajouter un item au colis',onClose,width:500},
+    h('div',{style:{background:C.acc+'15',border:'1px solid '+C.acc+'40',borderRadius:6,padding:'8px 12px',marginBottom:16,fontSize:12,color:C.mut}},'Le lien vers un équipement est optionnel.'),
+    frow('Équipement lié (optionnel)',false,h('select',{value:form.equipment_id||'',onChange:e=>set('equipment_id',e.target.value),style:IS},h('option',{value:''},'— Aucun équipement lié —'),eqOptions.map(e=>h('option',{key:e.id,value:e.id},(e.level===3?'  └ ':'')+e.name+(e.reference_fabricant?' ('+e.reference_fabricant+')':''))))),
+    frow('Notes / Description',false,h('textarea',{value:form.notes||'',rows:4,onChange:e=>set('notes',e.target.value),style:Object.assign({},IS,{resize:'vertical'}),placeholder:'Description, état, quantité, remarques…'})),
+    h('div',{style:{display:'flex',gap:8,justifyContent:'flex-end',marginTop:8}},h(Btn,{v:'sec',onClick:onClose},'Annuler'),h(Btn,{v:'pri',onClick:handleSave,disabled:saving},saving?'⏳ Enregistrement…':'Ajouter'))
+  );
+}
+
+function TabPackingList(props){
+  const{rigId,user,equipements,showToastFn}=props;
+  const[lists,setLists]=useState([]);const[selectedPL,setSelectedPL]=useState(null);const[items,setItems]=useState([]);
+  const[loadingPL,setLoadingPL]=useState(false);const[loadingIt,setLoadingIt]=useState(false);
+  const[modalPL,setModalPL]=useState(null);const[modalItem,setModalItem]=useState(false);
+  const[confirmPL,setConfirmPL]=useState(null);const[confirmItem,setConfirmItem]=useState(null);
+  function refreshLists(){setLoadingPL(true);loadPackingListsWithCounts(rigId).then(data=>{setLists(data);setLoadingPL(false);});}
+  useEffect(function(){if(!rigId)return;refreshLists();},[rigId]);
+  function openItems(plId){setLoadingIt(true);loadPackingItems(plId).then(function(data){setItems(data.map(function(item){if(!item.equipment_id)return item;const eq=equipements.find(e=>e.id===item.equipment_id);return Object.assign({},item,{equipment_name:eq?eq.name:item.equipment_id});}));setLoadingIt(false);});}
+  function selectPL(pl){setSelectedPL(pl);openItems(pl.id);}
+  function backToList(){setSelectedPL(null);setItems([]);}
+  async function handleDeletePL(id){const ok=await deletePackingList(id,showToastFn);if(ok){refreshLists();if(selectedPL&&selectedPL.id===id)backToList();}setConfirmPL(null);}
+  async function handleDeleteItem(id){const ok=await deletePackingItem(id,showToastFn);if(ok){setItems(p=>p.filter(x=>x.id!==id));setLists(p=>p.map(pl=>pl.id!==selectedPL.id?pl:Object.assign({},pl,{nb_colis:Math.max(0,(pl.nb_colis||1)-1)})));}setConfirmItem(null);}
+  const companyId=user&&user.companyIds&&user.companyIds[0];
+  const PL_ACT=PL_COLS.concat([{key:'_actions',label:'',width:50,sortable:false,render:function(_,row){return h('button',{onClick:e=>{e.stopPropagation();setConfirmPL(row.id);},title:'Supprimer',style:{background:'none',border:'none',color:C.red,cursor:'pointer',padding:'2px 6px',fontSize:14}},'🗑');}}]);
+  const IT_ACT=ITEM_COLS.concat([{key:'_actions',label:'',width:50,sortable:false,render:function(_,row){return h('button',{onClick:e=>{e.stopPropagation();setConfirmItem(row.id);},title:'Supprimer',style:{background:'none',border:'none',color:C.red,cursor:'pointer',padding:'2px 6px',fontSize:14}},'🗑');}}]);
+  if(!selectedPL)return h('div',{style:{padding:20}},
+    h('div',{style:{display:'flex',gap:8,marginBottom:16,flexWrap:'wrap'}},h(Btn,{v:'pri',onClick:()=>setModalPL('create')},'+ Nouvelle liste'),h(BtnXLS,{data:lists,columns:PL_COLS,filename:'packing_lists',showToastFn})),
+    loadingPL?h(Loader,{message:'Chargement des packing lists…'}):h(DataTable,{columns:PL_ACT,data:lists,onRowClick:row=>selectPL(row),emptyMessage:'Aucune packing list'}),
+    modalPL&&h(ModalPackingList,{item:modalPL==='create'?null:modalPL,rigId,companyId,showToastFn,onClose:()=>setModalPL(null),onSave:()=>{refreshLists();setModalPL(null);}}),
+    confirmPL&&h(ConfirmModal,{message:'Supprimer cette packing list et tous ses items ?',onConfirm:()=>handleDeletePL(confirmPL),onCancel:()=>setConfirmPL(null)})
+  );
+  const plS=getPlStatutStyle(selectedPL.statut);
+  return h('div',{style:{padding:20}},
+    h('div',{style:{display:'flex',alignItems:'center',gap:12,marginBottom:20}},h(Btn,{v:'ghost',onClick:backToList,style:{padding:'4px 10px'}},'← Retour aux listes'),h('h2',{style:{fontSize:15,fontWeight:700,color:C.txt,margin:0}},selectedPL.titre),h(Badge,plS),h('div',{style:{flex:1}}),h(Btn,{v:'sec',onClick:()=>setModalPL(selectedPL)},'✏ Modifier')),
+    h('div',{style:{background:C.card,border:'1px solid '+C.border,borderRadius:8,padding:'14px 18px',marginBottom:16,display:'flex',gap:32,flexWrap:'wrap'}},
+      selectedPL.date_envoi_prevue&&h('div',null,h('div',{style:{fontSize:10,color:C.mut,textTransform:'uppercase',marginBottom:2}},'Envoi prévu'),h('div',{style:{fontSize:13,color:C.txt}},selectedPL.date_envoi_prevue)),
+      selectedPL.date_envoi_reelle&&h('div',null,h('div',{style:{fontSize:10,color:C.mut,textTransform:'uppercase',marginBottom:2}},'Envoi réel'),h('div',{style:{fontSize:13,color:C.green}},selectedPL.date_envoi_reelle)),
+      h('div',null,h('div',{style:{fontSize:10,color:C.mut,textTransform:'uppercase',marginBottom:2}},'Nb items'),h('div',{style:{fontSize:13,color:C.txt,fontWeight:700}},String(items.length))),
+      selectedPL.notes&&h('div',{style:{flex:1}},h('div',{style:{fontSize:10,color:C.mut,textTransform:'uppercase',marginBottom:2}},'Notes'),h('div',{style:{fontSize:12,color:C.mut}},selectedPL.notes))
+    ),
+    h('div',{style:{display:'flex',gap:8,marginBottom:16,flexWrap:'wrap'}},h(Btn,{v:'pri',onClick:()=>setModalItem(true)},'+ Ajouter équipement'),h(BtnXLS,{data:items,columns:ITEM_COLS,filename:'packing_'+selectedPL.titre.replace(/\s+/g,'_'),label:'Exporter cette liste',showToastFn})),
+    loadingIt?h(Loader,{message:'Chargement des items…'}):h(DataTable,{columns:IT_ACT,data:items,emptyMessage:'Aucun item — cliquez sur Ajouter'}),
+    modalPL&&h(ModalPackingList,{item:selectedPL,rigId,companyId,showToastFn,onClose:()=>setModalPL(null),onSave:function(saved){setSelectedPL(saved);refreshLists();setModalPL(null);}}),
+    modalItem&&h(ModalPackingItem,{packingListId:selectedPL.id,equipements,showToastFn,onClose:()=>setModalItem(false),onSave:function(saved){const eq=saved.equipment_id?equipements.find(e=>e.id===saved.equipment_id):null;setItems(p=>p.concat([Object.assign({},saved,{equipment_name:eq?eq.name:null})]));setLists(p=>p.map(pl=>pl.id!==selectedPL.id?pl:Object.assign({},pl,{nb_colis:(pl.nb_colis||0)+1})));setModalItem(false);}}),
+    confirmItem&&h(ConfirmModal,{message:'Supprimer cet item du colis ?',onConfirm:()=>handleDeleteItem(confirmItem),onCancel:()=>setConfirmItem(null)})
+  );
+}
+
+function TabDashboard(props){
+  const{equipements,packingLists}=props;
+  const today=useMemo(()=>{const d=new Date();d.setHours(0,0,0,0);return d;},[]);
+  const stats=useMemo(function(){const eq=equipements.filter(e=>e.level>=2);const total=eq.length;let operationnel=0,maintenance=0,horsService=0,certValides=0,certExpirees=0,certBientot=0;eq.forEach(function(e){if(e.statut==='operationnel')operationnel++;else if(e.statut==='maintenance')maintenance++;else if(e.statut==='hors_service')horsService++;if(e.certif_expiry){const d=Math.ceil((new Date(e.certif_expiry)-today)/86400000);if(d<0)certExpirees++;else if(d<30)certBientot++;else certValides++;}else certValides++;});return{total,operationnel,maintenance,horsService,certValides,certExpirees,certBientot};},[equipements,today]);
+  const pct=stats.total>0?Math.round((stats.certValides/stats.total)*100):100;
+  const expiring=useMemo(()=>equipements.filter(e=>e.certif_expiry).map(e=>{const d=Math.ceil((new Date(e.certif_expiry)-today)/86400000);return Object.assign({},e,{days_until:d});}).sort((a,b)=>a.days_until-b.days_until).slice(0,5),[equipements,today]);
+  return h('div',{style:{padding:20}},
+    h('div',{style:{display:'flex',gap:12,flexWrap:'wrap',marginBottom:20}},
+      h(KpiCard,{icon:'🔧',label:'Total équipements',value:stats.total,color:C.acc,sub:'Niveaux 2 et 3'}),
+      h(KpiCard,{icon:'✅',label:'Opérationnels',value:stats.operationnel,color:C.green,sub:'Statut actif'}),
+      h(KpiCard,{icon:'🔨',label:'En maintenance',value:stats.maintenance,color:C.orange,sub:'Indisponibles'}),
+      h(KpiCard,{icon:'🚫',label:'Hors service',value:stats.horsService,color:C.red,sub:"Retirés"})
+    ),
+    h('div',{style:{display:'flex',gap:12,flexWrap:'wrap',marginBottom:20}},
+      h(KpiCard,{icon:'✔',label:'Certif. valides',value:stats.certValides,color:C.green,sub:'À jour'}),
+      h(KpiCard,{icon:'⚠',label:'Certif. expirées',value:stats.certExpirees,color:C.red,sub:'Renouvellement requis',trendUp:stats.certExpirees===0}),
+      h(KpiCard,{icon:'⏳',label:'Expire < 30j',value:stats.certBientot,color:C.orange,sub:'À renouveler'}),
+      h(KpiCard,{icon:'📦',label:'Packing lists',value:packingLists.length,color:C.acc,sub:'Colis DTM'})
+    ),
+    h('div',{style:{display:'flex',gap:16,flexWrap:'wrap'}},
+      h(StatRing,{value:pct,label:'Certifications valides',sub:stats.certValides+' / '+stats.total,color:pct<70?C.red:pct<90?C.orange:C.green}),
+      h(MiniTable,{title:"5 certifications les plus proches de l'expiration",columns:[
+        {key:'name',label:'Équipement'},{key:'certif_type',label:'Type certif.'},
+        {key:'certif_expiry',label:'Date exp.',render:function(v,row){const c=row.days_until<0?C.red:row.days_until<30?C.orange:C.green,t=row.days_until<0?'⚠ Expirée':'J-'+row.days_until;return h('span',{style:{color:c,fontWeight:600,fontSize:11}},v+' ('+t+')');}}
+      ],rows:expiring})
+    )
+  );
+}
+
+function App(){
+  const[user,setUser]=useState(null);const[rigs,setRigs]=useState([]);const[rigId,setRigId]=useState(null);
+  const[companies,setCompanies]=useState([]);const[activeTab,setActiveTab]=useState('dashboard');
+  const[loading,setLoading]=useState(true);
+  const[equipements,setEquipements]=useState([]);const[packingLists,setPackingLists]=useState([]);
+  const s_t=useState([]);const toasts=s_t[0];const setToasts=s_t[1];
+  function showToast(msg,type){type=type||'info';const id=Date.now()+Math.random();setToasts(p=>p.concat([{id,message:msg,type}]));setTimeout(()=>setToasts(p=>p.filter(t=>t.id!==id)),3000);}
+  useEffect(()=>{async function init(){const auth=await getAuthSession();if(!auth)return;setUser(auth.user);const[rs,cos]=await Promise.all([loadAuthorizedRigs(auth.user.rigIds,auth.user.role),loadCompanies()]);setRigs(rs);setCompanies(cos);if(rs.length>0)setRigId(rs[0].id);setLoading(false);}init();},[]);
+  useEffect(()=>{if(!rigId)return;loadEquipements(rigId).then(setEquipements);loadPackingLists(rigId).then(setPackingLists);},[rigId]);
+  function refreshEq(){if(rigId)loadEquipements(rigId).then(setEquipements);}
+  if(loading)return h('div',{style:{display:'flex',alignItems:'center',justifyContent:'center',height:'100vh',background:C.bg,flexDirection:'column',gap:16}},h(Loader,{message:'Chargement Matériel…'}));
+  return h('div',{style:{display:'flex',flexDirection:'column',minHeight:'100vh',background:C.bg}},
+    h('header',{style:{height:50,background:C.hdr,borderBottom:'3px solid '+C.light,display:'flex',alignItems:'center',position:'sticky',top:0,zIndex:100,flexShrink:0}},
+      h('div',{style:{background:C.hdrL,height:'100%',display:'flex',alignItems:'center',padding:'0 16px',borderRight:'1px solid '+C.border,whiteSpace:'nowrap'}},h('span',{style:{color:C.txt,fontWeight:700,fontSize:13}},MODULE_TITLE)),
+      h('span',{style:{color:C.mut,fontSize:11,marginLeft:16}},'Drilling Manager'),
+      h('div',{style:{flex:1}}),
+      user&&h('div',{style:{display:'flex',alignItems:'center',gap:12,padding:'0 16px'}},
+        h('span',{style:{color:C.mut,fontSize:11}},user.name+' — '+user.role),
+        h('button',{onClick:async()=>{await SB.auth.signOut();window.location.href='index.html';},style:{background:'transparent',border:'1px solid '+C.border,color:C.mut,padding:'3px 10px',borderRadius:4,fontSize:11,cursor:'pointer'}},'Déconnexion')
+      )
+    ),
+    h('div',{style:{display:'flex',flex:1}},
+      h(Sidebar,{active:MODULE_FILE,role:user?user.role:'N3'}),
+      h('div',{style:{flex:1,display:'flex',flexDirection:'column',minWidth:0}},
+        h(RigBar,{rigs,selectedRigId:rigId,onSelect:setRigId}),
+        h('div',{style:{display:'flex',flexWrap:'wrap',borderBottom:'1px solid '+C.border,background:C.card,paddingLeft:12,flexShrink:0}},
+          TABS.map(tab=>{const a=activeTab===tab.id;return h('button',{key:tab.id,onClick:()=>setActiveTab(tab.id),style:{padding:'11px 18px',background:'transparent',border:'none',borderBottom:a?'2px solid '+C.light:'2px solid transparent',color:a?C.txt:C.mut,fontWeight:a?600:400,fontSize:12,cursor:'pointer',transition:'color .1s',whiteSpace:'nowrap'}},tab.label);})
+        ),
+        h('div',{style:{flex:1,overflowY:'auto',minHeight:0}},
+          !rigId?h('div',{style:{padding:20}},h(Empty,{icon:'⬡',message:'Sélectionner un rig pour continuer'})):
+          h('div',{style:{minHeight:'100%'}},
+            activeTab==='dashboard'&&h(TabDashboard,{equipements,packingLists}),
+            activeTab==='equipements'&&h(TabEquipements,{rigId,equipements,onRefreshEq:refreshEq,companies,showToastFn:showToast}),
+            activeTab==='flotte'&&h(TabFlotte,{rigs,showToastFn:showToast}),
+            activeTab==='packing'&&h(TabPackingList,{rigId,user,equipements,showToastFn:showToast})
+          )
+        )
+      )
+    ),
+    h(ToastContainer,{toasts})
+  );
+}
+
+const rootEl=document.getElementById('root');
+if(rootEl)ReactDOM.createRoot(rootEl).render(h(App,null));
+else console.error('[Drilling Manager] #root introuvable');
+</script>
+</body>
+</html>
